@@ -1,0 +1,20 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+*.tfvars.json
+.terraform.lock.hcl
+
+# Claves privadas SSH
+*.pem
+*.key
+
+# Docker
+.docker/
+tmp-docker-compose.yml
+
+# Sistema / OS
+.DS_Store
+Thumbs.db
+desktop.ini

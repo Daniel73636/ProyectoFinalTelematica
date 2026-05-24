@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TETRIS — Juego Web con Monitoreo</title>
+  <meta name="description" content="Juego de Tetris en el navegador con monitoreo en tiempo real usando Prometheus y Grafana." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── Reset & tokens ─────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:        #080818;
+      --bg2:       #0d0d24;
+      --glass:     rgba(255,255,255,0.05);
+      --glass-b:   rgba(255,255,255,0.09);
+      --accent:    #7c3aed;
+      --accent2:   #06b6d4;
+      --accent3:   #f59e0b;
+      --text:      #e2e8f0;
+      --dim:       #64748b;
+      --board-bg:  #04040f;
+      --danger:    #ef4444;
+      --success:   #22c55e;
+    }
+    html, body { height: 100%; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(ellipse 60% 50% at 15% 10%, rgba(124,58,237,0.18) 0%, transparent 60%),
+        radial-gradient(ellipse 50% 40% at 85% 90%, rgba(6,182,212,0.12) 0%, transparent 60%);
+    }
+
+    /* ── Header ─────────────────────────────────────────────────────────── */
+    header {
+      width: 100%;
+      padding: 0.8rem 2rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--glass-b);
+      background: rgba(8,8,24,0.85);
+      backdrop-filter: blur(14px);
+      position: sticky;
+      top: 0;
+      z-index: 200;
+      gap: 1rem;
+    }
+    .logo {
+      font-family: 'Orbitron', sans-serif;
+      font-weight: 900;
+      font-size: 1.4rem;
+      background: linear-gradient(135deg, var(--accent2), var(--accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      letter-spacing: 0.12em;
+      white-space: nowrap;
+    }
+    .header-links { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+    .hlink {
+      color: var(--dim);
+      text-decoration: none;
+      font-size: 0.78rem;
+      padding: 0.35rem 0.75rem;
+      border: 1px solid var(--glass-b);
+      border-radius: 6px;
+      background: var(--glass);
+      transition: all 0.2s;
+      white-space: nowrap;
+    }
+    .hlink:hover { color: var(--text); border-color: var(--accent); background: rgba(124,58,237,0.12); }
+
+    /* ── Main layout ─────────────────────────────────────────────────────── */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 1.5rem 1rem 2rem;
+      gap: 1.5rem;
+      width: 100%;
+      max-width: 1080px;
+    }
+    h1 {
+      font-family: 'Orbitron', sans-serif;
+      font-size: clamp(1.2rem, 3.5vw, 2rem);
+      font-weight: 900;
+      text-align: center;
+      background: linear-gradient(135deg, #fff 0%, var(--accent2) 50%, var(--accent) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      line-height: 1.2;
+    }
+
+    /* ── Game area ───────────────────────────────────────────────────────── */
+    .game-area {
+      display: flex;
+      gap: 1.2rem;
+      align-items: flex-start;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    /* ── Cards ───────────────────────────────────────────────────────────── */
+    .panel { display: flex; flex-direction: column; gap: 0.8rem; min-width: 130px; }
+    .card {
+      background: var(--glass);
+      border: 1px solid var(--glass-b);
+      border-radius: 12px;
+      padding: 0.85rem 1rem;
+      backdrop-filter: blur(10px);
+      transition: border-color 0.3s;
+    }
+    .card:hover { border-color: rgba(124,58,237,0.35); }
+    .lbl {
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--dim);
+      margin-bottom: 0.3rem;
+    }
+    .val {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 1.55rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1;
+    }
+    .val.grad {
+      background: linear-gradient(135deg, var(--accent2), var(--accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    /* level progress */
+    .lbar { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden; margin-top: 0.5rem; }
+    .lbar-fill { height: 100%; background: linear-gradient(90deg, var(--accent2), var(--accent)); border-radius: 2px; transition: width 0.5s ease; }
+
+    /* controls list */
+    .ctrl-list { display: flex; flex-direction: column; gap: 0.35rem; }
+    .ctrl-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; color: var(--dim); }
+    .key {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 4px;
+      padding: 0.1rem 0.4rem;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.58rem;
+      color: var(--text);
+      min-width: 26px;
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* mini canvases (next / hold) */
+    .mini-wrap { display: flex; align-items: center; justify-content: center; height: 76px; }
+    .mini-cv { border: 1px solid var(--glass-b); border-radius: 6px; background: #04040f; display: block; }
+
+    /* ── Board wrapper ───────────────────────────────────────────────────── */
+    .board-wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.8rem;
+    }
+    #board {
+      display: block;
+      border: 1px solid rgba(124,58,237,0.5);
+      border-radius: 8px;
+      box-shadow:
+        0 0 50px rgba(124,58,237,0.25),
+        0 0 100px rgba(6,182,212,0.08),
+        inset 0 0 40px rgba(0,0,0,0.6);
+      background: var(--board-bg);
+    }
+
+    /* ── Overlays ────────────────────────────────────────────────────────── */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(4,4,15,0.93);
+      backdrop-filter: blur(10px);
+      border-radius: 8px;
+      gap: 1.2rem;
+      z-index: 50;
+      padding: 1.5rem;
+    }
+    .ov-title {
+      font-family: 'Orbitron', sans-serif;
+      font-size: clamp(1.6rem, 5vw, 2.2rem);
+      font-weight: 900;
+      text-align: center;
+    }
+    .ov-title.start-col {
+      background: linear-gradient(135deg, var(--accent2), var(--accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .ov-title.over-col { color: var(--danger); text-shadow: 0 0 40px rgba(239,68,68,0.5); }
+    .ov-sub { color: var(--dim); font-size: 0.85rem; text-align: center; line-height: 1.7; }
+    .ov-score { font-family: 'Orbitron', sans-serif; font-size: 1rem; color: var(--text); text-align: center; }
+
+    /* ── Buttons ─────────────────────────────────────────────────────────── */
+    .btn {
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 0.75rem 2rem;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-shadow: 0 4px 20px rgba(124,58,237,0.45);
+    }
+    .btn:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(124,58,237,0.65); }
+    .btn:active { transform: translateY(0); }
+
+    /* ── Pause badge ─────────────────────────────────────────────────────── */
+    #pause-badge {
+      position: absolute;
+      top: -1px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--accent3);
+      color: #000;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 0.6rem;
+      font-weight: 900;
+      padding: 0.18rem 0.8rem;
+      border-radius: 0 0 6px 6px;
+      letter-spacing: 0.1em;
+      display: none;
+      z-index: 60;
+    }
+
+    /* ── Combo pop ───────────────────────────────────────────────────────── */
+    #combo-pop {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: 'Orbitron', sans-serif;
+      font-size: 1.4rem;
+      font-weight: 900;
+      color: #ffe600;
+      text-shadow: 0 0 20px rgba(255,230,0,0.9);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s;
+      z-index: 55;
+      white-space: nowrap;
+    }
+    #combo-pop.show { opacity: 1; }
+
+    /* ── Flash ───────────────────────────────────────────────────────────── */
+    @keyframes flash { 0%,100%{opacity:1} 50%{opacity:0.25} }
+    .flash { animation: flash 0.28s ease; }
+
+    /* ── Mobile controls ─────────────────────────────────────────────────── */
+    #mobile-panel {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.6rem;
+      width: 100%;
+    }
+    .mob-row { display: flex; gap: 0.5rem; justify-content: center; }
+    .mob-stats { display: flex; gap: 0.8rem; }
+    .mob-stat { background: var(--glass); border: 1px solid var(--glass-b); border-radius: 8px; padding: 0.5rem 0.8rem; text-align: center; }
+    .mob-stat .lbl { margin-bottom: 0.15rem; }
+    .mob-stat .val { font-size: 1.1rem; }
+    .mbtn {
+      width: 56px; height: 56px;
+      background: var(--glass);
+      border: 1px solid var(--glass-b);
+      border-radius: 12px;
+      color: var(--text);
+      font-size: 1.3rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.12s;
+      user-select: none;
+      -webkit-user-select: none;
+      backdrop-filter: blur(8px);
+    }
+    .mbtn:active { background: rgba(124,58,237,0.35); border-color: var(--accent); transform: scale(0.94); }
+    .mbtn.wide { width: 120px; font-size: 0.85rem; }
+    .mbtn.xwide { width: 180px; font-size: 0.85rem; }
+
+    /* ── Footer ──────────────────────────────────────────────────────────── */
+    footer {
+      width: 100%;
+      padding: 1.2rem 2rem;
+      text-align: center;
+      color: var(--dim);
+      font-size: 0.78rem;
+      border-top: 1px solid var(--glass-b);
+    }
+    footer a { color: var(--accent2); text-decoration: none; }
+
+    /* ── Responsive ──────────────────────────────────────────────────────── */
+    @media (max-width: 680px) {
+      .panel { display: none; }
+      #mobile-panel { display: flex; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">TETRIS</div>
+  <div class="header-links">
+    <a href="http://localhost:3001" target="_blank" class="hlink" id="grafana-link">📊 Grafana</a>
+    <a href="http://localhost:9095" target="_blank" class="hlink" id="prometheus-link">🔍 Prometheus</a>
+    <a href="/metrics"              target="_blank" class="hlink" id="metrics-link">📈 Métricas</a>
+  </div>
+</header>
+
+<main>
+  <h1>TETRIS — Monitoreo en Tiempo Real</h1>
+
+  <div class="game-area">
+
+    <!-- ── Panel izquierdo ──────────────────────────────────────────── -->
+    <div class="panel" id="panel-left">
+      <div class="card">
+        <div class="lbl">Puntuación</div>
+        <div class="val grad" id="score-disp">0</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Líneas</div>
+        <div class="val" id="lines-disp">0</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Nivel</div>
+        <div class="val" id="level-disp">1</div>
+        <div class="lbar"><div class="lbar-fill" id="lbar-fill" style="width:0%"></div></div>
+      </div>
+      <div class="card">
+        <div class="lbl">Piezas</div>
+        <div class="val" id="pieces-disp">0</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Controles</div>
+        <div class="ctrl-list">
+          <div class="ctrl-row"><span class="key">← →</span> Mover</div>
+          <div class="ctrl-row"><span class="key">↑</span><span class="key">Z</span> Rotar</div>
+          <div class="ctrl-row"><span class="key">↓</span> Bajar</div>
+          <div class="ctrl-row"><span class="key">SPC</span> Caída</div>
+          <div class="ctrl-row"><span class="key">C</span> Guardar</div>
+          <div class="ctrl-row"><span class="key">P</span> Pausa</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Tablero ──────────────────────────────────────────────────── -->
+    <div class="board-wrap">
+      <div id="pause-badge">⏸ PAUSA</div>
+
+      <canvas id="board" width="300" height="600"></canvas>
+      <div id="combo-pop"></div>
+
+      <!-- Pantalla de inicio -->
+      <div class="overlay" id="ov-start">
+        <div class="ov-title start-col">TETRIS</div>
+        <div class="ov-sub">
+          Flechas ← → para mover · ↑ o Z rotar<br>
+          Espacio para caída rápida · C para guardar pieza<br>
+          P para pausar
+        </div>
+        <button class="btn" id="btn-start">▶ INICIAR JUEGO</button>
+      </div>
+
+      <!-- Pantalla de game over -->
+      <div class="overlay" id="ov-over" style="display:none">
+        <div class="ov-title over-col">GAME OVER</div>
+        <div class="ov-score" id="over-score"></div>
+        <button class="btn" id="btn-restart">🔄 JUGAR DE NUEVO</button>
+      </div>
+    </div>
+
+    <!-- ── Panel derecho ─────────────────────────────────────────────── -->
+    <div class="panel" id="panel-right">
+      <div class="card">
+        <div class="lbl">Siguiente</div>
+        <div class="mini-wrap">
+          <canvas class="mini-cv" id="cv-next" width="120" height="76"></canvas>
+        </div>
+      </div>
+      <div class="card">
+        <div class="lbl">Hold (C)</div>
+        <div class="mini-wrap">
+          <canvas class="mini-cv" id="cv-hold" width="120" height="76"></canvas>
+        </div>
+      </div>
+      <div class="card">
+        <div class="lbl">Mejor</div>
+        <div class="val" id="best-disp">0</div>
+      </div>
+      <div class="card">
+        <div class="lbl">Partidas</div>
+        <div class="val" id="games-disp">0</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Controles móvil ──────────────────────────────────────────────── -->
+  <div id="mobile-panel">
+    <div class="mob-stats">
+      <div class="mob-stat"><div class="lbl">Score</div><div class="val grad" id="m-score">0</div></div>
+      <div class="mob-stat"><div class="lbl">Nivel</div><div class="val" id="m-level">1</div></div>
+      <div class="mob-stat"><div class="lbl">Líneas</div><div class="val" id="m-lines">0</div></div>
+    </div>
+    <div class="mob-row">
+      <button class="mbtn" id="m-hold" title="Hold">📦</button>
+      <button class="mbtn wide" id="m-rotate" title="Rotar">↺ Rotar</button>
+      <button class="mbtn" id="m-pause" title="Pausa">⏸</button>
+    </div>
+    <div class="mob-row">
+      <button class="mbtn" id="m-left" title="Izquierda">◀</button>
+      <button class="mbtn wide" id="m-down" title="Bajar">▼ Bajar</button>
+      <button class="mbtn" id="m-right" title="Derecha">▶</button>
+    </div>
+    <div class="mob-row">
+      <button class="mbtn xwide" id="m-drop" title="Caída rápida">⬇ Caída Rápida</button>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <p>Tetris Web &copy; {{ year }} —
+    Monitoreo con <a href="http://localhost:9095" target="_blank">Prometheus</a>
+    y <a href="http://localhost:3001" target="_blank">Grafana</a>
+  </p>
+</footer>
+
+<script>
+// =============================================================================
+//  CONSTANTES
+// =============================================================================
+const COLS = 10, ROWS = 20, BS = 30;   // board size & block size (px)
+const MBS  = 18;                        // mini-board block size
+
+const COLORS = {
+  I: '#00e5ff', O: '#ffea00', T: '#d500f9',
+  S: '#00e676', Z: '#ff1744', J: '#2979ff', L: '#ff9100',
+};
+
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]],
+};
+
+// Puntuación base por líneas eliminadas
+const LINE_PTS = [0, 100, 300, 500, 800];
+
+// Velocidad de caída: ms por celda
+function dropSpeed(lvl) { return Math.max(80, 1000 - (lvl - 1) * 85); }
+
+// =============================================================================
+//  ESTADO DEL JUEGO
+// =============================================================================
+let board, cur, nxt, hold;
+let score, lines, level, pieces, gamesPlayed, bestScore;
+let running, paused, holdUsed;
+let raf, lastTs, dropAcc;
+let comboN, comboTm;
+
+// =============================================================================
+//  CANVAS
+// =============================================================================
+const cv    = document.getElementById('board');
+const ctx   = cv.getContext('2d');
+const cvN   = document.getElementById('cv-next');
+const ctxN  = cvN.getContext('2d');
+const cvH   = document.getElementById('cv-hold');
+const ctxH  = cvH.getContext('2d');
+
+// =============================================================================
+//  PIEZAS
+// =============================================================================
+function mkPiece(type) {
+  const sh = SHAPES[type].map(r => [...r]);
+  return { type, color: COLORS[type], shape: sh,
+           x: Math.floor(COLS/2) - Math.floor(sh[0].length/2), y: 0 };
+}
+function randPiece() {
+  const keys = Object.keys(SHAPES);
+  return mkPiece(keys[Math.floor(Math.random() * keys.length)]);
+}
+
+// =============================================================================
+//  LÓGICA DEL TABLERO
+// =============================================================================
+function initBoard() {
+  board = Array.from({length: ROWS}, () => Array(COLS).fill(null));
+}
+
+function canPlace(piece, px, py) {
+  for (let r = 0; r < piece.shape.length; r++)
+    for (let c = 0; c < piece.shape[r].length; c++)
+      if (piece.shape[r][c]) {
+        const nx = px + c, ny = py + r;
+        if (nx < 0 || nx >= COLS || ny >= ROWS) return false;
+        if (ny >= 0 && board[ny][nx]) return false;
+      }
+  return true;
+}
+
+function rotateShape(sh, dir) {
+  const n = sh.length, m = sh[0].length;
+  if (dir === 1)
+    return Array.from({length:m}, (_,c) => Array.from({length:n}, (_,r) => sh[n-1-r][c]));
+  return Array.from({length:m}, (_,c) => Array.from({length:n}, (_,r) => sh[r][m-1-c]));
+}
+
+const KICKS = [[0,0],[1,0],[-1,0],[0,-1],[2,0],[-2,0]];
+
+function tryRotate(dir) {
+  if (!cur || !running || paused) return;
+  const rsh = rotateShape(cur.shape, dir);
+  const rp  = {...cur, shape: rsh};
+  for (const [dx,dy] of KICKS)
+    if (canPlace(rp, cur.x+dx, cur.y+dy)) { cur = {...rp, x:cur.x+dx, y:cur.y+dy}; return; }
+}
+
+function ghostY() {
+  let dy = 0;
+  while (canPlace(cur, cur.x, cur.y + dy + 1)) dy++;
+  return cur.y + dy;
+}
+
+function lockPiece() {
+  for (let r = 0; r < cur.shape.length; r++)
+    for (let c = 0; c < cur.shape[r].length; c++)
+      if (cur.shape[r][c]) {
+        const ny = cur.y + r, nx = cur.x + c;
+        if (ny >= 0) board[ny][nx] = cur.color;
+      }
+  pieces++;
+  sendEvent('piece_placed', {});
+  clearLines();
+  spawn();
+  updateUI();
+}
+
+function clearLines() {
+  let n = 0;
+  for (let r = ROWS - 1; r >= 0; r--)
+    if (board[r].every(c => c !== null)) { board.splice(r,1); board.unshift(Array(COLS).fill(null)); n++; r++; }
+
+  if (n > 0) {
+    lines += n;
+    const pts = (LINE_PTS[n] || 800) * level;
+    score += pts;
+    if (score > bestScore) { bestScore = score; localStorage.setItem('t_best', bestScore); }
+    level = Math.floor(lines / 10) + 1;
+
+    comboN++;
+    if (comboN > 1) showCombo(comboN, n);
+    clearTimeout(comboTm);
+    comboTm = setTimeout(() => { comboN = 0; }, 3000);
+
+    cv.classList.add('flash');
+    setTimeout(() => cv.classList.remove('flash'), 280);
+
+    sendEvent('lines_cleared', {lines: n, score});
+    updateUI();
+  } else {
+    comboN = 0;
+  }
+}
+
+function spawn() {
+  cur = {...nxt, x: Math.floor(COLS/2) - Math.floor(nxt.shape[0].length/2), y: 0};
+  nxt = randPiece();
+  holdUsed = false;
+  if (!canPlace(cur, cur.x, cur.y)) endGame();
+}
+
+function doHold() {
+  if (!running || paused || holdUsed) return;
+  holdUsed = true;
+  if (!hold) {
+    hold = mkPiece(cur.type);
+    spawn();
+  } else {
+    const t = hold;
+    hold = mkPiece(cur.type);
+    cur = {...mkPiece(t.type), x: Math.floor(COLS/2) - Math.floor(SHAPES[t.type][0].length/2), y: 0};
+    if (!canPlace(cur, cur.x, cur.y)) endGame();
+  }
+}
+
+function moveLeft()  { if (running && !paused && canPlace(cur, cur.x-1, cur.y)) cur.x--; }
+function moveRight() { if (running && !paused && canPlace(cur, cur.x+1, cur.y)) cur.x++; }
+function moveDown()  {
+  if (!running || paused) return;
+  if (canPlace(cur, cur.x, cur.y+1)) cur.y++;
+  else lockPiece();
+}
+function hardDrop()  {
+  if (!running || paused) return;
+  let dy = 0;
+  while (canPlace(cur, cur.x, cur.y+dy+1)) dy++;
+  score += dy * 2;
+  cur.y += dy;
+  lockPiece();
+}
+
+// =============================================================================
+//  RENDER
+// =============================================================================
+function drawBlock(cx, x, y, color, sz, alpha) {
+  alpha = alpha ?? 1;
+  const m = 1;
+  cx.globalAlpha = alpha;
+  cx.fillStyle = color;
+  cx.fillRect(x*sz+m, y*sz+m, sz-m*2, sz-m*2);
+  cx.fillStyle = 'rgba(255,255,255,0.28)';
+  cx.fillRect(x*sz+m, y*sz+m, sz-m*2, 3);
+  cx.fillRect(x*sz+m, y*sz+m, 3, sz-m*2);
+  cx.fillStyle = 'rgba(0,0,0,0.28)';
+  cx.fillRect(x*sz+m, y*sz+sz-m-3, sz-m*2, 3);
+  cx.fillRect(x*sz+sz-m-3, y*sz+m, 3, sz-m*2);
+  cx.globalAlpha = 1;
+}
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(255,255,255,0.025)';
+  ctx.lineWidth = 1;
+  for (let c = 0; c <= COLS; c++) {
+    ctx.beginPath(); ctx.moveTo(c*BS, 0); ctx.lineTo(c*BS, ROWS*BS); ctx.stroke();
+  }
+  for (let r = 0; r <= ROWS; r++) {
+    ctx.beginPath(); ctx.moveTo(0, r*BS); ctx.lineTo(COLS*BS, r*BS); ctx.stroke();
+  }
+}
+
+function render() {
+  ctx.fillStyle = '#04040f';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  drawGrid();
+
+  // Board
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (board[r][c]) drawBlock(ctx, c, r, board[r][c], BS);
+
+  if (cur && running) {
+    // Ghost
+    const gy = ghostY();
+    for (let r = 0; r < cur.shape.length; r++)
+      for (let c = 0; c < cur.shape[r].length; c++)
+        if (cur.shape[r][c]) drawBlock(ctx, cur.x+c, gy+r, cur.color, BS, 0.12);
+
+    // Current piece
+    if (!paused)
+      for (let r = 0; r < cur.shape.length; r++)
+        for (let c = 0; c < cur.shape[r].length; c++)
+          if (cur.shape[r][c]) drawBlock(ctx, cur.x+c, cur.y+r, cur.color, BS);
+  }
+
+  drawMini(ctxN, cvN, nxt);
+  drawMini(ctxH, cvH, hold);
+}
+
+function drawMini(cx, cv, piece) {
+  cx.fillStyle = '#04040f';
+  cx.fillRect(0, 0, cv.width, cv.height);
+  if (!piece) return;
+  const sh = piece.shape, nr = sh.length, nc = sh[0].length;
+  const ox = Math.floor((cv.width  / MBS - nc) / 2);
+  const oy = Math.floor((cv.height / MBS - nr) / 2);
+  for (let r = 0; r < nr; r++)
+    for (let c = 0; c < nc; c++)
+      if (sh[r][c]) drawBlock(cx, ox+c, oy+r, piece.color, MBS);
+}
+
+// =============================================================================
+//  GAME LOOP
+// =============================================================================
+function loop(ts) {
+  if (lastTs === null) lastTs = ts;
+  const dt = ts - lastTs;
+  lastTs = ts;
+
+  if (running && !paused) {
+    dropAcc += dt;
+    const spd = dropSpeed(level);
+    while (dropAcc >= spd) { dropAcc -= spd; moveDown(); }
+  }
+
+  render();
+  raf = requestAnimationFrame(loop);
+}
+
+// =============================================================================
+//  UI
+// =============================================================================
+function updateUI() {
+  const fmtN = n => n.toLocaleString('es-CO');
+  ['score-disp','m-score'].forEach(id => { const el=document.getElementById(id); if(el) el.textContent=fmtN(score); });
+  ['lines-disp','m-lines'].forEach(id => { const el=document.getElementById(id); if(el) el.textContent=lines; });
+  ['level-disp','m-level'].forEach(id => { const el=document.getElementById(id); if(el) el.textContent=level; });
+  document.getElementById('pieces-disp').textContent  = pieces;
+  document.getElementById('best-disp').textContent    = fmtN(bestScore);
+  document.getElementById('games-disp').textContent   = gamesPlayed;
+  document.getElementById('lbar-fill').style.width    = ((lines % 10) * 10) + '%';
+}
+
+function showCombo(n, cleared) {
+  const msgs = {1:'¡LÍNEA!', 2:'¡DOBLE!', 3:'¡TRIPLE!', 4:'★ TETRIS ★'};
+  const txt  = n > 1 ? `🔥 COMBO ×${n}` : (msgs[cleared] || `${cleared} LÍNEAS`);
+  const el   = document.getElementById('combo-pop');
+  el.textContent = txt;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 1400);
+}
+
+// =============================================================================
+//  START / END
+// =============================================================================
+function startGame() {
+  document.getElementById('ov-start').style.display = 'none';
+  document.getElementById('ov-over').style.display  = 'none';
+
+  initBoard();
+  score = 0; lines = 0; level = 1; pieces = 0;
+  paused = false; holdUsed = false; hold = null; dropAcc = 0; lastTs = null;
+  comboN = 0;
+  gamesPlayed = (gamesPlayed || 0) + 1;
+  nxt = randPiece();
+  spawn();
+  running = true;
+
+  sendEvent('game_start', {});
+  if (raf) cancelAnimationFrame(raf);
+  raf = requestAnimationFrame(loop);
+  updateUI();
+  document.getElementById('pause-badge').style.display = 'none';
+}
+
+function endGame() {
+  running = false;
+  sendEvent('game_over', {score, lines, pieces, level});
+  document.getElementById('over-score').textContent =
+    `Puntuación: ${score.toLocaleString('es-CO')} • Nivel ${level} • ${lines} líneas`;
+  document.getElementById('ov-over').style.display = 'flex';
+  updateUI();
+}
+
+function togglePause() {
+  if (!running) return;
+  paused = !paused;
+  document.getElementById('pause-badge').style.display = paused ? 'block' : 'none';
+  if (!paused) { lastTs = null; dropAcc = 0; }
+}
+
+// =============================================================================
+//  MÉTRICAS → Flask
+// =============================================================================
+function sendEvent(event, data) {
+  fetch('/api/score', {
+    method:  'POST',
+    headers: {'Content-Type':'application/json'},
+    body:    JSON.stringify({event, ...data}),
+  }).catch(() => {});
+}
+
+// =============================================================================
+//  CONTROLES — TECLADO
+// =============================================================================
+document.addEventListener('keydown', e => {
+  switch (e.code) {
+    case 'ArrowLeft':  e.preventDefault(); moveLeft();       break;
+    case 'ArrowRight': e.preventDefault(); moveRight();      break;
+    case 'ArrowDown':  e.preventDefault(); moveDown();       break;
+    case 'ArrowUp':    e.preventDefault(); tryRotate(1);     break;
+    case 'KeyZ':                           tryRotate(-1);    break;
+    case 'Space':      e.preventDefault(); hardDrop();       break;
+    case 'KeyC':                           doHold();         break;
+    case 'KeyP':                           togglePause();    break;
+  }
+});
+
+// =============================================================================
+//  CONTROLES — BOTONES
+// =============================================================================
+document.getElementById('btn-start').addEventListener('click', startGame);
+document.getElementById('btn-restart').addEventListener('click', startGame);
+document.getElementById('m-left').addEventListener('click', moveLeft);
+document.getElementById('m-right').addEventListener('click', moveRight);
+document.getElementById('m-down').addEventListener('click', moveDown);
+document.getElementById('m-drop').addEventListener('click', hardDrop);
+document.getElementById('m-rotate').addEventListener('click', () => tryRotate(1));
+document.getElementById('m-hold').addEventListener('click', doHold);
+document.getElementById('m-pause').addEventListener('click', togglePause);
+
+// ── Mantener presionado (touch) ─────────────────────────────────────────────
+const holdBtns = {
+  'm-left':  moveLeft,
+  'm-right': moveRight,
+  'm-down':  moveDown,
+};
+const _ivs = {};
+Object.entries(holdBtns).forEach(([id, fn]) => {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => {
+    e.preventDefault(); fn();
+    _ivs[id] = setInterval(fn, 100);
+  }, {passive: false});
+  el.addEventListener('touchend',   () => clearInterval(_ivs[id]));
+  el.addEventListener('touchcancel',() => clearInterval(_ivs[id]));
+});
+
+// =============================================================================
+//  INIT
+// =============================================================================
+bestScore   = parseInt(localStorage.getItem('t_best') || '0', 10);
+gamesPlayed = 0;
+running     = false;
+paused      = false;
+initBoard();
+nxt  = randPiece();
+cur  = null;
+hold = null;
+score = 0; lines = 0; level = 1; pieces = 0;
+updateUI();
+
+// Render estático mientras está en la pantalla de inicio
+(function staticLoop() {
+  render();
+  if (!running) requestAnimationFrame(staticLoop);
+})();
+</script>
+</body>
+</html>
